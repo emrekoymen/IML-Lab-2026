@@ -1,0 +1,4 @@
+,n_clusters_found_mean,silhouette_mean,davies_bouldin_mean,ari_mean,nmi_mean,f1_macro_mean,runtime_sec_mean
+G-Means (best),26.2,0.2178,1.6705,0.5253,0.8055,0.7765,0.2206
+"K-Means random, K=25",25.0,0.1687,1.8524,0.4263,0.7375,0.6455,0.0183
+K-Means (best config),15.0,0.1925,1.8644,0.4354,0.7205,0.5163,0.0331
