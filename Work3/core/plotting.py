@@ -95,6 +95,41 @@ def plot_metric_curve(
     plt.close(fig)
 
 
+def plot_dbscan_sensitivity(
+    df: pd.DataFrame,
+    x_col: str,
+    title: str,
+    save_path: Path,
+) -> None:
+    """Two-panel DBSCAN sensitivity plot separating quality [-1, 1] from noise/clusters."""
+    fig, (ax1, ax2) = plt.subplots(2, 1, figsize=(7, 6), sharex=True)
+
+    # Top panel: clustering quality metrics on [-0.5, 1] scale
+    ax1.plot(df[x_col], df["silhouette_mean"], marker="o", label="silhouette_mean")
+    ax1.plot(df[x_col], df["ari_mean"], marker="s", label="ari_mean")
+    ax1.set_ylabel("Score")
+    ax1.set_title(title)
+    ax1.legend(loc="best")
+
+    # Bottom panel: noise % (left) and n_clusters_found (right)
+    l1 = ax2.plot(df[x_col], df["noise_pct_mean"], marker="o", color="tab:green", label="noise_pct (%)")
+    ax2.set_ylabel("Noise (%)", color="tab:green")
+    ax2.set_xlabel(x_col)
+
+    ax2_r = ax2.twinx()
+    l2 = ax2_r.plot(df[x_col], df["n_clusters_found_mean"], marker="^", linestyle="--", color="tab:red", label="n_clusters")
+    ax2_r.set_ylabel("Clusters found", color="tab:red")
+    ax2_r.grid(False)
+
+    lines = l1 + l2
+    labels = [l.get_label() for l in lines]
+    ax2.legend(lines, labels, loc="best")
+
+    plt.tight_layout()
+    plt.savefig(save_path, **SAVE_KWARGS)
+    plt.close(fig)
+
+
 # ---------------------------------------------------------------------------
 # Parameter heatmap (2D grid)
 # ---------------------------------------------------------------------------

@@ -137,7 +137,7 @@ def _aggregate(runs_df: pd.DataFrame, algo_name: str, dataset_name: str) -> pd.D
     for m in ALL_METRICS + ["runtime_sec", "peak_memory_mb"]:
         agg[f"{m}_mean"] = (m, "mean")
         agg[f"{m}_std"] = (m, "std")
-    agg["n_runs"] = ("seed", "count")
+    agg["n_runs"] = ("config_id", "count")
 
     summary = (
         runs_df.groupby(group_cols, as_index=False)
