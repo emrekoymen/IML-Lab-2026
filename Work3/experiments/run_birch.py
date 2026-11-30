@@ -57,12 +57,12 @@ THRESHOLD_GRIDS = {
 
 BRANCHING_FACTORS = [10, 25, 50, 100]
 
-# n_clusters: None = raw CF-tree subclusters; integers tailored to dataset class counts
-N_CLUSTERS_GRID = {
-    "glass":       [None, 2, 3, 4, 5, 6, 8],
-    "hypothyroid": [None, 2, 3, 4, 6, 8],
-    "soybean":     [None, 4, 6, 8, 10, 15, 19],
-}
+# n_clusters: None = raw CF-tree subclusters; dataset-agnostic range (no y_true knowledge)
+N_CLUSTERS_VALUES = [None, 2, 3, 4, 5, 6, 8, 10, 15, 19, 20]
+
+# Representative fixed (threshold, n_clusters) for the branching_factor sweep
+FIXED_BF_THRESHOLD = {"glass": 0.5, "hypothyroid": 1.5, "soybean": 2.0}
+FIXED_BF_N_CLUSTERS = 4
 
 SEEDS = None  # BIRCH is deterministic
 
@@ -78,7 +78,7 @@ def build_main_grid(dataset: str) -> list[dict]:
     """
     configs = []
     for threshold in THRESHOLD_GRIDS[dataset]:
-        for n_clusters in N_CLUSTERS_GRID[dataset]:
+        for n_clusters in N_CLUSTERS_VALUES:
             configs.append({
                 "threshold": threshold,
                 "branching_factor": 50,
@@ -92,10 +92,9 @@ def build_branching_grid(dataset: str) -> list[dict]:
     Secondary grid: branching_factor sweep at fixed threshold and n_clusters.
     Skips bf=50 since build_main_grid already covers it.
     """
-    fixed_threshold = {"glass": 0.5, "hypothyroid": 1.5, "soybean": 4.0}[dataset]
-    true_k = {"glass": 6, "hypothyroid": 4, "soybean": 19}[dataset]
+    fixed_threshold = FIXED_BF_THRESHOLD[dataset]
     return [
-        {"threshold": fixed_threshold, "branching_factor": bf, "n_clusters": true_k}
+        {"threshold": fixed_threshold, "branching_factor": bf, "n_clusters": FIXED_BF_N_CLUSTERS}
         for bf in BRANCHING_FACTORS
         if bf != 50
     ]
@@ -126,13 +125,10 @@ def plot_sweep_results(dataset: str) -> None:
 
     # 1. threshold × n_clusters heatmaps for key metrics (branching_factor=50)
     sub = df[df["branching_factor"] == 50].copy()
-    for metric in ["silhouette_mean", "davies_bouldin_mean", "ari_mean", "n_clusters_found_mean"]:
+    for metric in ["silhouette_mean", "ari_mean"]:
         save_path = plot_dir / f"thresh_nclusters_{metric}.png"
         plot_param_heatmap(
-            df=sub.assign(
-                threshold=sub["threshold"].astype(str),
-                n_clusters_param=sub["n_clusters_param"],
-            ),
+            df=sub,
             row_col="n_clusters_param",
             col_col="threshold",
             value_col=metric,
@@ -140,10 +136,12 @@ def plot_sweep_results(dataset: str) -> None:
             save_path=save_path,
         )
 
-    # 2. branching_factor sensitivity (fixed threshold & true_k)
-    fixed_threshold = {"glass": 0.5, "hypothyroid": 1.5, "soybean": 4.0}[dataset]
-    true_k = str({"glass": 6, "hypothyroid": 4, "soybean": 19}[dataset])
-    bf_sub = df[(df["threshold"] == fixed_threshold) & (df["n_clusters_param"] == true_k)].copy()
+    # 2. branching_factor sensitivity (fixed threshold & generic n_clusters)
+    fixed_threshold = FIXED_BF_THRESHOLD[dataset]
+    bf_sub = df[
+        (df["threshold"] == fixed_threshold)
+        & (df["n_clusters_param"] == str(FIXED_BF_N_CLUSTERS))
+    ].copy()
     if not bf_sub.empty:
         bf_sub = bf_sub.sort_values("branching_factor")
         save_path = plot_dir / "branching_factor_sensitivity.png"
@@ -172,10 +170,7 @@ def plot_sweep_results(dataset: str) -> None:
             if not sub2.empty:
                 save_path = plot_dir / "nsubclusters_heatmap.png"
                 plot_param_heatmap(
-                    df=sub2.assign(
-                        threshold=sub2["threshold"].astype(str),
-                        n_clusters_param=sub2["n_clusters_param"],
-                    ),
+                    df=sub2,
                     row_col="n_clusters_param",
                     col_col="threshold",
                     value_col="n_subclusters",

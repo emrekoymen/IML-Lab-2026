@@ -23,7 +23,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from algorithms.dbscan_model import DBSCANModel
 from core.preprocessing import load_preprocessed
 from core.runner import run_experiment_suite
-from core.plotting import plot_k_distance, plot_metric_curve, plot_param_heatmap, plot_bar
+from core.plotting import plot_k_distance, plot_dbscan_sensitivity, plot_param_heatmap, plot_bar
 
 DATASETS = ["glass", "hypothyroid", "soybean"]
 RESULTS_DIR = Path(__file__).resolve().parent.parent / "results" / "dbscan"
@@ -40,7 +40,7 @@ def _plot_dir(dataset: str) -> Path:
 # ---------------------------------------------------------------------------
 
 # min_samples to use for k-distance diagnostic
-K_VALUES = [5, 10]
+K_VALUES = [5]
 
 # Metrics to sweep (ball_tree/kd_tree do NOT support cosine)
 METRICS = ["euclidean", "manhattan", "cosine"]
@@ -53,6 +53,15 @@ EPS_GRIDS = {
     "glass":       [0.3, 0.5, 0.7, 1.0, 1.3, 1.6, 2.0, 2.5, 3.0],
     "hypothyroid": [0.5, 1.0, 1.5, 2.0, 2.5, 3.0, 4.0, 5.0, 6.0],
     "soybean":     [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 10.0],
+}
+
+# Cosine distance is bounded in [0, 2] (and [0, 1] for non-negative OHE vectors).
+# Using Euclidean eps values (> 0.5) causes every point to merge into 1 cluster.
+# These smaller grids are calibrated to the cosine range.
+EPS_GRIDS_COSINE = {
+    "glass":       [0.02, 0.05, 0.1, 0.15, 0.2, 0.3, 0.4, 0.5, 0.7],
+    "hypothyroid": [0.02, 0.05, 0.1, 0.15, 0.2, 0.3, 0.4, 0.5, 0.7],
+    "soybean":     [0.01, 0.02, 0.05, 0.1, 0.15, 0.2, 0.3, 0.4, 0.5],
 }
 
 MIN_SAMPLES_VALUES = [3, 5, 10, 15, 20]
@@ -94,10 +103,14 @@ def build_param_grid(dataset: str) -> list[dict]:
 
     cosine is excluded from ball_tree/kd_tree — we always use algorithm="auto"
     so sklearn picks brute for cosine automatically.
+
+    cosine distance is bounded in [0, 1] for non-negative OHE vectors, so it
+    uses EPS_GRIDS_COSINE (small values) rather than the Euclidean/Manhattan grid.
     """
     configs = []
     for metric in METRICS:
-        for eps in EPS_GRIDS[dataset]:
+        eps_grid = EPS_GRIDS_COSINE[dataset] if metric == "cosine" else EPS_GRIDS[dataset]
+        for eps in eps_grid:
             for ms in MIN_SAMPLES_VALUES:
                 configs.append({
                     "eps": eps,
@@ -194,32 +207,28 @@ def plot_sweep_results(dataset: str) -> None:
         if sub.empty:
             continue
 
-        for ms in MIN_SAMPLES_VALUES:
-            msub = sub[sub["min_samples"] == ms].sort_values("eps")
-            if msub.empty:
-                continue
-
-            # eps vs silhouette, noise_pct, n_clusters_found, ari
-            save_path = plot_dir / f"{metric}_ms{ms}_sensitivity.png"
-            plot_metric_curve(
+        # Representative sensitivity curve at min_samples=5 (dual-panel: quality vs noise/clusters)
+        msub = sub[sub["min_samples"] == 5].sort_values("eps")
+        if not msub.empty:
+            save_path = plot_dir / f"{metric}_ms5_sensitivity.png"
+            plot_dbscan_sensitivity(
                 df=msub,
                 x_col="eps",
-                y_cols=["silhouette_mean", "ari_mean", "noise_pct_mean"],
-                title=f"DBSCAN sensitivity — {dataset} {metric} min_samples={ms}",
+                title=f"DBSCAN sensitivity — {dataset} {metric} (min_samples=5)",
                 save_path=save_path,
-                x_label="eps",
             )
 
-        # Heatmap: eps × min_samples for silhouette (per metric)
-        save_path = plot_dir / f"{metric}_sil_heatmap.png"
-        plot_param_heatmap(
-            df=sub.assign(eps=sub["eps"].astype(str), ms=sub["min_samples"].astype(str)),
-            row_col="ms",
-            col_col="eps",
-            value_col="silhouette_mean",
-            title=f"DBSCAN Silhouette — {dataset} {metric}",
-            save_path=save_path,
-        )
+        # Heatmap: eps × min_samples for silhouette (skip if all NaN, keep numeric sort)
+        if sub["silhouette_mean"].notna().any():
+            save_path = plot_dir / f"{metric}_sil_heatmap.png"
+            plot_param_heatmap(
+                df=sub.rename(columns={"min_samples": "ms"}),
+                row_col="ms",
+                col_col="eps",
+                value_col="silhouette_mean",
+                title=f"DBSCAN Silhouette — {dataset} {metric}",
+                save_path=save_path,
+            )
     print(f"  [plots] Sweep plots saved for {dataset}")
 
 

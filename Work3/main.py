@@ -29,7 +29,7 @@ from core.metrics import evaluate_clustering, build_confusion_matrix
 def _make_dbscan(args):
     from sklearn.cluster import DBSCAN
     return DBSCAN(eps=args.eps, min_samples=args.min_samples,
-                  metric=args.metric, algorithm=args.algorithm)
+                  metric=args.metric, algorithm=args.algo_impl)
 
 
 def _make_birch(args):
@@ -89,7 +89,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--min-samples", type=int, default=5)
     p.add_argument("--metric", type=str, default="euclidean",
                    help="Distance metric (dbscan)")
-    p.add_argument("--algorithm-param", dest="algorithm", default="auto",
+    p.add_argument("--algorithm-param", dest="algo_impl", default="auto",
                    help="DBSCAN internal algorithm (auto/ball_tree/kd_tree/brute)")
 
     # BIRCH
