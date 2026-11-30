@@ -1,21 +1,14 @@
 """
-PCA (from scratch) + Slide 12 sklearn PCA variants + Isomap analysis — Section 1.2.
+Section 1.2 visualisation. We run our own PCA step by step (console output, original vs
+projected data, scree plot, loadings, reconstruction error), compare it with sklearn's PCA,
+IncrementalPCA and KernelPCA, and then do the same kind of analysis with Isomap
+(n_neighbors sweep, 2D/3D embeddings, PCA vs Isomap).
 
-Runs across all 3 datasets (glass, hypothyroid, soybean):
-  1. PCA 9-step pipeline (MyPCA, NumPy only): console logs, original plots,
-     scree/variance plots, 2D/3D projections, loadings, reconstruction error.
-  2. Slide 12 comparison: MyPCA vs sklearn PCA, IncrementalPCA, KernelPCA.
-  3. Isomap (sklearn): n_neighbors sweep, 2D/3D embeddings, PCA vs Isomap plots.
-
-Outputs → results/pca/<dataset>/ and results/isomap/<dataset>/
+Usage: python experiments/run_visualization.py [dataset ...]
 """
 
-import contextlib
-import io
 import json
 import sys
-import time
-import tracemalloc
 import warnings
 from pathlib import Path
 
@@ -29,28 +22,21 @@ from sklearn.decomposition import IncrementalPCA, KernelPCA, PCA as SklearnPCA
 from sklearn.manifold import Isomap, trustworthiness
 
 from algorithms.pca import MyPCA
-from core.plotting import SAVE_KWARGS  # also applies shared rcParams
+from core.plotting import save
 from core.preprocessing import load_preprocessed
+from core.runner import DATASETS, RESULTS_DIR, measure
 
-DATASETS = ["glass", "hypothyroid", "soybean"]
-RESULTS_DIR = Path(__file__).resolve().parent.parent / "results"
-NUM_COUNTS = {"glass": 9, "hypothyroid": 6, "soybean": 0}  # numeric cols come first in X
+NUM_COUNTS = {"glass": 9, "hypothyroid": 6, "soybean": 0}  # numeric columns come first in X
 ISOMAP_NEIGHBORS = [5, 10, 15, 20, 30, 50]
-OHE_BOUNDS_TOL = 1e-9
 
 
-# ---------------------------------------------------------------------------
-# Plotting & measurement helpers
-# ---------------------------------------------------------------------------
-
-def _class_palette(y: np.ndarray) -> tuple[list, dict]:
+def _class_palette(y):
     classes = sorted(np.unique(y))
     cmap = plt.get_cmap("tab10" if len(classes) <= 10 else "tab20")
     return classes, {c: cmap(i / max(len(classes) - 1, 1)) for i, c in enumerate(classes)}
 
 
-def _scatter_2d(ax, Z: np.ndarray, y: np.ndarray, xlabel: str, ylabel: str,
-                title: str, show_legend: bool = True) -> None:
+def _scatter_2d(ax, Z, y, xlabel, ylabel, title, show_legend=True):
     classes, colors = _class_palette(y)
     for c in classes:
         m = y == c
@@ -64,17 +50,13 @@ def _scatter_2d(ax, Z: np.ndarray, y: np.ndarray, xlabel: str, ylabel: str,
                   frameon=True, markerscale=1.2, ncol=ncol)
 
 
-def _save_2d(Z: np.ndarray, y: np.ndarray, xlabel: str, ylabel: str,
-             title: str, path: Path) -> None:
+def _save_2d(Z, y, xlabel, ylabel, title, path):
     fig, ax = plt.subplots(figsize=(7.5, 5))
     _scatter_2d(ax, Z, y, xlabel, ylabel, title)
-    plt.tight_layout()
-    plt.savefig(path, **SAVE_KWARGS)
-    plt.close(fig)
+    save(fig, path)
 
 
-def _save_3d(Z: np.ndarray, y: np.ndarray, axes_labels: tuple[str, str, str],
-             title: str, path: Path) -> None:
+def _save_3d(Z, y, axes_labels, title, path):
     fig = plt.figure(figsize=(8, 6))
     ax = fig.add_subplot(111, projection="3d")
     classes, colors = _class_palette(y)
@@ -87,32 +69,24 @@ def _save_3d(Z: np.ndarray, y: np.ndarray, axes_labels: tuple[str, str, str],
     ax.set_title(title)
     ncol = 1 if len(classes) <= 10 else 2
     ax.legend(fontsize=7, loc="center left", bbox_to_anchor=(1.08, 0.5), ncol=ncol)
-    plt.tight_layout()
-    plt.savefig(path, **SAVE_KWARGS)
-    plt.close(fig)
+    save(fig, path)
 
 
 def _time_and_mem(fn):
-    tracemalloc.start()
-    t0 = time.perf_counter()
-    res = fn()
-    dt = time.perf_counter() - t0
-    _, peak = tracemalloc.get_traced_memory()
-    tracemalloc.stop()
-    return res, round(dt, 4), round(peak / 1024 ** 2, 3)
+    result, seconds, memory = measure(fn)
+    return result, round(seconds, 4), round(memory, 3)
 
 
-def _align_signs(Z_ref: np.ndarray, Z_other: np.ndarray) -> np.ndarray:
+def _align_signs(Z_ref, Z_other):
+    """Eigenvectors are only defined up to their sign, so before plotting two projections side by
+    side we flip the columns of Z_other to point the same way as in Z_ref.
+    """
     signs = np.sign(np.sum(Z_ref * Z_other, axis=0))
     signs[signs == 0] = 1.0
     return Z_other * signs
 
 
-# ---------------------------------------------------------------------------
-# 1. PCA 9-step pipeline
-# ---------------------------------------------------------------------------
-
-def run_pca_analysis(dataset: str, X: np.ndarray, y_true: np.ndarray, meta: dict) -> MyPCA:
+def run_pca_analysis(dataset, X, y_true, meta):
     out_dir = RESULTS_DIR / "pca" / dataset
     plot_dir = out_dir / "plots"
     plot_dir.mkdir(parents=True, exist_ok=True)
@@ -121,20 +95,19 @@ def run_pca_analysis(dataset: str, X: np.ndarray, y_true: np.ndarray, meta: dict
     feat_names = meta["feature_names"]
     n_num = NUM_COUNTS[dataset]
 
-    # Steps 1, 3–7: fit MyPCA, project, and print/save console outputs (§1.2.1 & §1.2.2)
-    buf = io.StringIO()
-    with contextlib.redirect_stdout(buf):
-        print(f"=== PCA Analysis: {dataset} ({n_samples} x {d}) ===")
-        with np.printoptions(precision=4, suppress=True, linewidth=120):
-            print(f"\n[Step 1] Original matrix X preview (first 3 rows x {min(d, 8)} cols):\n{X[:3, :8]}")
-        pca = MyPCA().fit(X, verbose=True)
-        Z_full = pca.transform(X)
-        with np.printoptions(precision=4, suppress=True, linewidth=120):
-            print(f"\n[Step 7] Transformed matrix Z preview (first 3 rows x {min(d, 5)} PCs):\n{Z_full[:3, :5]}")
-    log_text = buf.getvalue()
+    #Steps 1 and 3-7: fit, project and log the intermediate results
+    pca = MyPCA().fit(X)
+    Z_full = pca.transform(X)
+    with np.printoptions(precision=4, suppress=True, linewidth=120):
+        log_text = "\n".join([
+            f"=== PCA Analysis: {dataset} ({n_samples} x {d}) ===",
+            f"\n[Step 1] Original matrix X preview (first 3 rows x {min(d, 8)} cols):\n{X[:3, :8]}",
+            pca.summary(),
+            f"\n[Step 7] Transformed matrix Z preview (first 3 rows x {min(d, 5)} PCs):\n{Z_full[:3, :5]}",
+        ]) + "\n"
     print(log_text)
 
-    # Variance thresholds + Kaiser criterion
+    #number of components for several variance thresholds, and the Kaiser criterion
     thresholds = {
         "k_80": pca.n_components_for_variance(0.80),
         "k_85": pca.n_components_for_variance(0.85),
@@ -148,7 +121,6 @@ def run_pca_analysis(dataset: str, X: np.ndarray, y_true: np.ndarray, meta: dict
         log_text + f"\nVariance thresholds: {json.dumps(thresholds)}\n"
     )
 
-    # Save full covariance matrix, eigenpairs, and projected coordinates
     pd.DataFrame(pca.cov_matrix_, index=feat_names, columns=feat_names).to_csv(
         out_dir / "covariance_matrix.csv"
     )
@@ -163,7 +135,8 @@ def run_pca_analysis(dataset: str, X: np.ndarray, y_true: np.ndarray, meta: dict
     ).to_csv(out_dir / "eigenvectors.csv")
     np.save(out_dir / "X_pca_full.npy", Z_full)
 
-    # Step 2: Plot original dataset using top-3 features (PC1+PC2 energy for numeric; variance for OHE)
+    # Step 2: original data on 3 features: the numeric ones loading most on PC1+PC2, or for
+    #all-nominal soybean the most variable one-hot columns (with jitter, values are only 0/1)
     if n_num >= 3:
         score = pca.eigenvectors_[:n_num, 0] ** 2 + pca.eigenvectors_[:n_num, 1] ** 2
         top3 = np.argsort(score)[::-1][:3]
@@ -178,30 +151,27 @@ def run_pca_analysis(dataset: str, X: np.ndarray, y_true: np.ndarray, meta: dict
     _save_2d(X_orig[:, :2], y_true, f0, f1, f"Original {dataset} (2D){note}", plot_dir / "original_2d.png")
     _save_3d(X_orig, y_true, (f0, f1, f2), f"Original {dataset} (3D){note}", plot_dir / "original_3d.png")
 
-    # Step 8: Plot PCA subspace (2D & 3D) + scree/cumulative variance + top loadings
+    #Step 8: data in the PCA subspace, scree plot and the largest loadings
     evr = pca.explained_variance_ratio_ * 100
     _save_2d(Z_full[:, :2], y_true, f"PC1 ({evr[0]:.1f}%)", f"PC2 ({evr[1]:.1f}%)",
-             f"MyPCA 2D — {dataset} ({evr[:2].sum():.1f}% var)", plot_dir / "pca_2d.png")
+             f"MyPCA 2D - {dataset} ({evr[:2].sum():.1f}% var)", plot_dir / "pca_2d.png")
     _save_3d(Z_full[:, :3], y_true,
              (f"PC1 ({evr[0]:.1f}%)", f"PC2 ({evr[1]:.1f}%)", f"PC3 ({evr[2]:.1f}%)"),
-             f"MyPCA 3D — {dataset} ({evr[:3].sum():.1f}% var)", plot_dir / "pca_3d.png")
+             f"MyPCA 3D - {dataset} ({evr[:3].sum():.1f}% var)", plot_dir / "pca_3d.png")
 
     fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(11, 4))
     ks = np.arange(1, d + 1)
     ax1.plot(ks, pca.eigenvalues_, marker="o", markersize=3)
-    ax1.set(xlabel="Component", ylabel="Eigenvalue", title=f"Scree Plot — {dataset}")
+    ax1.set(xlabel="Component", ylabel="Eigenvalue", title=f"Scree Plot - {dataset}")
     ax2.plot(ks, pca.cumulative_variance_ratio_ * 100, marker="o", markersize=3)
     for thr, col in [(80, "orange"), (90, "red"), (95, "green")]:
         k_t = thresholds[f"k_{thr}"]
         ax2.axhline(thr, color=col, linestyle="--", alpha=0.6, label=f"{thr}% (k={k_t})")
     ax2.set(xlabel="Number of Components (k)", ylabel="Cumulative Variance (%)",
-            title=f"Cumulative Explained Variance — {dataset}", ylim=(0, 103))
+            title=f"Cumulative Explained Variance - {dataset}", ylim=(0, 103))
     ax2.legend(fontsize=8)
-    plt.tight_layout()
-    plt.savefig(plot_dir / "scree_cumulative_variance.png", **SAVE_KWARGS)
-    plt.close(fig)
+    save(fig, plot_dir / "scree_cumulative_variance.png")
 
-    # Top feature loadings on PC1 & PC2
     top_n = min(10, d)
     loading_mag = np.linalg.norm(pca.eigenvectors_[:, :2], axis=1)
     idx = np.argsort(loading_mag)[::-1][:top_n][::-1]
@@ -212,13 +182,11 @@ def run_pca_analysis(dataset: str, X: np.ndarray, y_true: np.ndarray, meta: dict
     ax.set_yticks(y_pos)
     ax.set_yticklabels([feat_names[i] for i in idx], fontsize=8)
     ax.axvline(0, color="black", linewidth=0.8)
-    ax.set(xlabel="Eigenvector Loading", title=f"Top {top_n} Feature Loadings — {dataset}")
+    ax.set(xlabel="Eigenvector Loading", title=f"Top {top_n} Feature Loadings - {dataset}")
     ax.legend()
-    plt.tight_layout()
-    plt.savefig(plot_dir / "pca_loadings.png", **SAVE_KWARGS)
-    plt.close(fig)
+    save(fig, plot_dir / "pca_loadings.png")
 
-    # Step 9: Reconstruction error across all k (reusing Z_full and X_hat)
+    #Step 9: reconstruction error for every k, split into numeric and one-hot columns
     total_ss = float(np.sum((X - pca.mean_) ** 2))
     rec_rows = []
     for k in range(1, d + 1):
@@ -237,7 +205,8 @@ def run_pca_analysis(dataset: str, X: np.ndarray, y_true: np.ndarray, meta: dict
         if n_num < d:
             ohe_hat = X_hat[:, n_num:]
             row["mse_ohe"] = round(float(np.mean(diff[:, n_num:] ** 2)), 6)
-            out_of_01 = (ohe_hat < -OHE_BOUNDS_TOL) | (ohe_hat > 1.0 + OHE_BOUNDS_TOL)
+            #reconstructed one-hot values outside [0, 1] are not valid category indicators
+            out_of_01 = (ohe_hat < -1e-9) | (ohe_hat > 1.0 + 1e-9)
             row["ohe_out_of_01_pct"] = round(float(np.mean(out_of_01) * 100), 2)
         rec_rows.append(row)
 
@@ -250,27 +219,19 @@ def run_pca_analysis(dataset: str, X: np.ndarray, y_true: np.ndarray, meta: dict
         ax.plot(rec_df["k"], rec_df["mse_numeric"], linestyle="--", label="Numeric cols MSE")
         ax.plot(rec_df["k"], rec_df["mse_ohe"], linestyle=":", label="OHE cols MSE")
     ax.set(xlabel="Number of Components (k)", ylabel="Reconstruction MSE",
-           title=f"PCA Reconstruction Error — {dataset}")
+           title=f"PCA Reconstruction Error - {dataset}")
     ax.legend()
-    plt.tight_layout()
-    plt.savefig(plot_dir / "reconstruction_error.png", **SAVE_KWARGS)
-    plt.close(fig)
-
+    save(fig, plot_dir / "reconstruction_error.png")
     return pca
 
 
-# ---------------------------------------------------------------------------
-# 2. Slide 12: MyPCA vs sklearn PCA / IncrementalPCA / KernelPCA
-# ---------------------------------------------------------------------------
-
-def run_sklearn_pca_comparison(dataset: str, X: np.ndarray, y_true: np.ndarray,
-                               my_pca: MyPCA) -> None:
+def run_sklearn_pca_comparison(dataset, X, y_true, my_pca):
     out_dir = RESULTS_DIR / "pca" / dataset
     plot_dir = out_dir / "plots"
     Z_ref = my_pca.transform(X, n_components=2)
     batch_size = min(max(2 * X.shape[1], 64), len(X))
 
-    # All KernelPCA variants use fit_inverse_transform=False so fit timing/memory are comparable
+    # (name, linear?, fit function). Only the linear methods can be compared with MyPCA directly.
     models = [
         ("MyPCA (NumPy)", True, lambda: MyPCA(n_components=2).fit(X)),
         ("sklearn PCA (full)", True, lambda: SklearnPCA(n_components=2, svd_solver="full").fit(X)),
@@ -308,7 +269,6 @@ def run_sklearn_pca_comparison(dataset: str, X: np.ndarray, y_true: np.ndarray,
 
     pd.DataFrame(rows).to_csv(out_dir / "sklearn_comparison.csv", index=False)
 
-    # 2x2 visual comparison: MyPCA, sklearn PCA, IncrementalPCA, KernelPCA (rbf)
     panel_names = ["MyPCA (NumPy)", "sklearn PCA (full)", "IncrementalPCA", "KernelPCA (rbf)"]
     fig, axes = plt.subplots(2, 2, figsize=(11, 8.5))
     for ax, name in zip(axes.flat, panel_names):
@@ -316,27 +276,18 @@ def run_sklearn_pca_comparison(dataset: str, X: np.ndarray, y_true: np.ndarray,
     handles, labels = axes[0, 0].get_legend_handles_labels()
     ncol = 1 if len(labels) <= 10 else 2
     fig.legend(handles, labels, loc="center left", bbox_to_anchor=(0.99, 0.5), fontsize=8, ncol=ncol)
-    fig.suptitle(f"PCA Variants Comparison — {dataset}", fontsize=13)
-    plt.tight_layout(rect=[0, 0, 0.98, 0.96])
-    plt.savefig(plot_dir / "pca_variants_2d.png", **SAVE_KWARGS)
-    plt.close(fig)
+    fig.suptitle(f"PCA Variants Comparison - {dataset}", fontsize=13)
+    save(fig, plot_dir / "pca_variants_2d.png", rect=[0, 0, 0.98, 0.96])
 
 
-# ---------------------------------------------------------------------------
-# 3. Isomap analysis + PCA vs Isomap comparison
-# ---------------------------------------------------------------------------
-
-def run_isomap_analysis(dataset: str, X: np.ndarray, y_true: np.ndarray,
-                        my_pca: MyPCA) -> None:
+def run_isomap_analysis(dataset, X, y_true, my_pca):
     out_dir = RESULTS_DIR / "isomap" / dataset
     plot_dir = out_dir / "plots"
     plot_dir.mkdir(parents=True, exist_ok=True)
 
-    # Sweep n_neighbors on 2D Isomap and inspect exact graph connectivity + geodesic error
+    #n_neighbors sweep: graph connectivity, geodesic reconstruction error and trustworthiness
     sweep_rows = []
     for nn in ISOMAP_NEIGHBORS:
-        if nn >= len(X):
-            continue
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
             iso, dt, mem = _time_and_mem(
@@ -355,34 +306,22 @@ def run_isomap_analysis(dataset: str, X: np.ndarray, y_true: np.ndarray,
         })
 
     sweep_df = pd.DataFrame(sweep_rows)
-    # Select smallest connected n_neighbors >= 15: avoids disconnected graphs at small k
-    # and manifold short-circuiting toward linear MDS at very large k
-    connected = sweep_df[sweep_df["n_connected_components"] == 1]
-    candidates = connected[connected["n_neighbors"] >= 15]
-    if candidates.empty:
-        candidates = connected
-    if candidates.empty:
-        best_row = sweep_df.sort_values(["n_connected_components", "reconstruction_error"]).iloc[0]
-        print(f"[isomap/{dataset}] WARNING: no fully connected k found; using repaired graph at k={int(best_row['n_neighbors'])}")
-    else:
-        best_row = candidates.sort_values("n_neighbors").iloc[0]
-    best_nn = int(best_row["n_neighbors"])
+    # smallest n_neighbors >= 15 with a connected graph: small values disconnect the graph, large
+    #values add short-cuts and make Isomap behave like linear MDS
+    ok = (sweep_df["n_connected_components"] == 1) & (sweep_df["n_neighbors"] >= 15)
+    best_nn = int(sweep_df.loc[ok, "n_neighbors"].min())
     sweep_df["is_selected"] = sweep_df["n_neighbors"] == best_nn
     sweep_df.to_csv(out_dir / "isomap_sweep.csv", index=False)
 
-    # Sensitivity plot
     fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(10.5, 4))
     ax1.plot(sweep_df["n_neighbors"], sweep_df["reconstruction_error"], marker="o")
     ax1.axvline(best_nn, color="red", linestyle="--", alpha=0.6, label=f"Selected k={best_nn}")
-    ax1.set(xlabel="n_neighbors", ylabel="Geodesic Reconstruction Error", title=f"Isomap Error — {dataset}")
+    ax1.set(xlabel="n_neighbors", ylabel="Geodesic Reconstruction Error", title=f"Isomap Error - {dataset}")
     ax1.legend()
     ax2.plot(sweep_df["n_neighbors"], sweep_df["fit_time_sec"], marker="o", color="darkorange")
-    ax2.set(xlabel="n_neighbors", ylabel="Fit Time (s)", title=f"Isomap Fit Time — {dataset}")
-    plt.tight_layout()
-    plt.savefig(plot_dir / "isomap_neighbors_sensitivity.png", **SAVE_KWARGS)
-    plt.close(fig)
+    ax2.set(xlabel="n_neighbors", ylabel="Fit Time (s)", title=f"Isomap Fit Time - {dataset}")
+    save(fig, plot_dir / "isomap_neighbors_sensitivity.png")
 
-    # Final 2D and 3D Isomap embeddings at selected n_neighbors
     iso2 = Isomap(n_neighbors=best_nn, n_components=2, n_jobs=-1)
     Z_iso_2d = iso2.fit_transform(X)
     iso3 = Isomap(n_neighbors=best_nn, n_components=3, n_jobs=-1)
@@ -392,11 +331,10 @@ def run_isomap_analysis(dataset: str, X: np.ndarray, y_true: np.ndarray,
     np.save(out_dir / "X_isomap_3d.npy", Z_iso_3d)
 
     _save_2d(Z_iso_2d, y_true, "Isomap 1", "Isomap 2",
-             f"Isomap 2D — {dataset} (n_neighbors={best_nn})", plot_dir / "isomap_2d.png")
+             f"Isomap 2D - {dataset} (n_neighbors={best_nn})", plot_dir / "isomap_2d.png")
     _save_3d(Z_iso_3d, y_true, ("Isomap 1", "Isomap 2", "Isomap 3"),
-             f"Isomap 3D — {dataset} (n_neighbors={best_nn})", plot_dir / "isomap_3d.png")
+             f"Isomap 3D - {dataset} (n_neighbors={best_nn})", plot_dir / "isomap_3d.png")
 
-    # Side-by-side PCA vs Isomap (2D)
     Z_pca_2d = my_pca.transform(X, n_components=2)
     evr = my_pca.explained_variance_ratio_ * 100
     tw_pca = trustworthiness(X, Z_pca_2d, n_neighbors=15)
@@ -406,23 +344,16 @@ def run_isomap_analysis(dataset: str, X: np.ndarray, y_true: np.ndarray,
                 f"PCA 2D ({evr[:2].sum():.1f}% var, tw={tw_pca:.3f})", show_legend=False)
     _scatter_2d(ax2, Z_iso_2d, y_true, "Isomap 1", "Isomap 2",
                 f"Isomap 2D (nn={best_nn}, tw={tw_iso:.3f})", show_legend=True)
-    fig.suptitle(f"PCA vs Isomap — {dataset}", fontsize=13)
-    plt.tight_layout(rect=[0, 0, 1, 0.95])
-    plt.savefig(plot_dir / "pca_vs_isomap_2d.png", **SAVE_KWARGS)
-    plt.close(fig)
+    fig.suptitle(f"PCA vs Isomap - {dataset}", fontsize=13)
+    save(fig, plot_dir / "pca_vs_isomap_2d.png", rect=[0, 0, 1, 0.95])
 
-    print(f"[isomap/{dataset}] Selected n_neighbors={best_nn} (components={int(best_row['n_connected_components'])}, "
+    print(f"[isomap/{dataset}] Selected n_neighbors={best_nn} ("
           f"2D err={iso2.reconstruction_error():.4f}, 2D tw={tw_iso:.4f}, 3D err={iso3.reconstruction_error():.4f})")
 
 
-def main():
-    for ds in DATASETS:
-        X, y_true, meta = load_preprocessed(ds)
-        my_pca = run_pca_analysis(ds, X, y_true, meta)
-        run_sklearn_pca_comparison(ds, X, y_true, my_pca)
-        run_isomap_analysis(ds, X, y_true, my_pca)
-    print("\nAll PCA & Isomap visualizations complete.")
-
-
 if __name__ == "__main__":
-    main()
+    for dataset in sys.argv[1:] or DATASETS:
+        X, y_true, meta = load_preprocessed(dataset)
+        my_pca = run_pca_analysis(dataset, X, y_true, meta)
+        run_sklearn_pca_comparison(dataset, X, y_true, my_pca)
+        run_isomap_analysis(dataset, X, y_true, my_pca)
