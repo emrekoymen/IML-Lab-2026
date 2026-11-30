@@ -39,12 +39,37 @@ def _make_birch(args):
                  n_clusters=n)
 
 
+def _make_clarans(args):
+    from algorithms.clarans import CLARANS
+    k = args.n_clusters if args.n_clusters > 0 else 3
+    return CLARANS(
+        n_clusters=k,
+        num_local=args.num_local,
+        max_neighbour=args.max_neighbour,
+        metric=args.metric,
+        random_state=args.seed,
+    )
+
+
+def _make_fcm(args):
+    from algorithms.fcm import FuzzyCMeans
+    c = args.n_clusters if args.n_clusters > 0 else 3
+    return FuzzyCMeans(
+        n_clusters=c,
+        m=args.m,
+        init=args.init,
+        stop_criterion=args.stop_criterion,
+        max_iter=args.max_iter,
+        tol=args.tol,
+        random_state=args.seed,
+    )
 
 
 FACTORIES = {
     "dbscan": _make_dbscan,
     "birch": _make_birch,
-
+    "clarans": _make_clarans,
+    "fcm": _make_fcm,
 }
 
 
@@ -73,9 +98,19 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--n-clusters", type=int, default=0,
                    help="Number of clusters (0 = None for BIRCH)")
 
-    # Stochastic
+    # Stochastic / CLARANS / FCM
     p.add_argument("--seed", type=int, default=0)
+    p.add_argument("--num-local", type=int, default=2, help="CLARANS num_local restarts")
+    p.add_argument("--max-neighbour", type=int, default=25, help="CLARANS max_neighbour")
     p.add_argument("--m", type=float, default=2.0, help="FCM fuzzifier")
+    p.add_argument("--init", type=str, default="random_centers",
+                   choices=["random_centers", "random_u", "kmeans++"],
+                   help="FCM initialization strategy")
+    p.add_argument("--stop-criterion", type=str, default="centers",
+                   choices=["centers", "membership", "objective"],
+                   help="FCM stopping criterion")
+    p.add_argument("--max-iter", type=int, default=300, help="Max iterations (FCM)")
+    p.add_argument("--tol", type=float, default=1e-4, help="Convergence tolerance (FCM)")
     return p
 
 
