@@ -7,7 +7,10 @@ Examples
 --------
 python main.py --algorithm dbscan --dataset glass --eps 0.5 --min-samples 5 --metric euclidean
 python main.py --algorithm birch  --dataset hypothyroid --threshold 0.5 --n-clusters 4
-python main.py --algorithm kmeans --dataset soybean --n-clusters 6 --seed 0
+python main.py --algorithm kmeans --dataset soybean --n-clusters 15 --metric manhattan --seed 0
+python main.py --algorithm ikmeans --dataset soybean --k-init 2 --k-max 40
+python main.py --algorithm clarans --dataset glass --n-clusters 2 --metric manhattan
+python main.py --algorithm fcm --dataset glass --n-clusters 3 --m 2.0
 """
 
 import argparse
@@ -29,7 +32,7 @@ from core.metrics import evaluate_clustering, build_confusion_matrix
 def _make_dbscan(args):
     from sklearn.cluster import DBSCAN
     return DBSCAN(eps=args.eps, min_samples=args.min_samples,
-                  metric=args.metric, algorithm=args.algorithm)
+                  metric=args.metric, algorithm=args.nn_algorithm)
 
 
 def _make_birch(args):
@@ -37,6 +40,20 @@ def _make_birch(args):
     n = None if args.n_clusters == 0 else args.n_clusters
     return Birch(threshold=args.threshold, branching_factor=args.branching_factor,
                  n_clusters=n)
+
+
+def _make_kmeans(args):
+    from algorithms.kmeans import KMeans
+    k = args.n_clusters if args.n_clusters > 0 else 3
+    km_metric = args.metric if args.metric in ("sqeuclidean", "manhattan") else "sqeuclidean"
+    return KMeans(n_clusters=k, init=args.km_init, metric=km_metric,
+                  max_iter=args.max_iter, tol=args.tol, random_state=args.seed)
+
+
+def _make_ikmeans(args):
+    from algorithms.ikmeans import GMeans
+    return GMeans(alpha=args.alpha, k_init=args.k_init, k_max=args.k_max,
+                  min_split_size=args.min_split_size, random_state=args.seed)
 
 
 def _make_clarans(args):
@@ -68,6 +85,8 @@ def _make_fcm(args):
 FACTORIES = {
     "dbscan": _make_dbscan,
     "birch": _make_birch,
+    "kmeans": _make_kmeans,
+    "ikmeans": _make_ikmeans,
     "clarans": _make_clarans,
     "fcm": _make_fcm,
 }
@@ -88,8 +107,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--eps", type=float, default=0.5)
     p.add_argument("--min-samples", type=int, default=5)
     p.add_argument("--metric", type=str, default="euclidean",
-                   help="Distance metric (dbscan)")
-    p.add_argument("--algorithm-param", dest="algorithm", default="auto",
+                   help="Distance metric (dbscan: euclidean/cosine/manhattan; kmeans: sqeuclidean/manhattan; clarans: euclidean/manhattan/cosine)")
+    p.add_argument("--nn-algorithm", dest="nn_algorithm", default="auto",
                    help="DBSCAN internal algorithm (auto/ball_tree/kd_tree/brute)")
 
     # BIRCH
@@ -97,6 +116,14 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--branching-factor", type=int, default=50)
     p.add_argument("--n-clusters", type=int, default=0,
                    help="Number of clusters (0 = None for BIRCH)")
+
+    # K-Means / G-Means (IKM)
+    p.add_argument("--km-init", type=str, default="kmeans++", choices=["random", "kmeans++"],
+                   help="K-Means initialization")
+    p.add_argument("--alpha", type=float, default=0.0001, help="G-Means Anderson-Darling significance")
+    p.add_argument("--k-init", type=int, default=1, help="G-Means initial number of centres")
+    p.add_argument("--k-max", type=int, default=30, help="G-Means maximum k")
+    p.add_argument("--min-split-size", type=int, default=25, help="G-Means minimum cluster size to test")
 
     # Stochastic / CLARANS / FCM
     p.add_argument("--seed", type=int, default=0)

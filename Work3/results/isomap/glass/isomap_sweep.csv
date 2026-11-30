@@ -1,0 +1,7 @@
+dataset,n_neighbors,n_connected_components,reconstruction_error,trustworthiness_2d,fit_time_sec,peak_traced_mib,is_selected
+glass,5,1,6.687646,0.8728,0.0274,1.263,False
+glass,10,1,3.878589,0.9019,0.0202,1.204,False
+glass,15,1,3.550133,0.8976,0.021,1.215,True
+glass,20,1,3.216496,0.8936,0.021,1.226,False
+glass,30,1,2.884809,0.8915,0.0225,1.249,False
+glass,50,1,2.714409,0.8903,0.0247,1.299,False
