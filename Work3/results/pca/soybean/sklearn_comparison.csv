@@ -1,0 +1,7 @@
+dataset,method,fit_time_sec,peak_traced_mib,trustworthiness_2d,max_eigenval_diff,max_proj_diff_vs_mypca,mse_2d
+soybean,MyPCA (NumPy),0.0008,0.883,0.9069,0.0,0.0,0.098861
+soybean,sklearn PCA (full),0.004,1.935,0.9069,2.6645352591003757e-15,0.0,0.098861
+soybean,IncrementalPCA,0.0076,1.444,0.891,0.07329802744931269,1.717803,0.099432
+soybean,KernelPCA (rbf),0.0107,4.337,0.8995,,,
+soybean,KernelPCA (poly),0.0078,4.336,0.9022,,,
+soybean,KernelPCA (cosine),0.0239,4.596,0.9069,,,

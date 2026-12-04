@@ -1,0 +1,7 @@
+dataset,n_neighbors,n_connected_components,reconstruction_error,trustworthiness_2d,fit_time_sec,peak_traced_mib,is_selected
+soybean,5,9,46.305576,0.9085,0.0524,10.995,False
+soybean,10,2,29.576895,0.9076,0.0608,11.027,False
+soybean,15,1,20.650669,0.8765,0.0619,11.065,True
+soybean,20,1,15.499593,0.8589,0.0903,11.104,False
+soybean,30,1,12.346771,0.8883,0.0963,11.182,False
+soybean,50,1,9.651378,0.8659,0.1042,11.339,False

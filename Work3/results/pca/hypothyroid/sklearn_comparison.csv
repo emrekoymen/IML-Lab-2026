@@ -1,0 +1,7 @@
+dataset,method,fit_time_sec,peak_traced_mib,trustworthiness_2d,max_eigenval_diff,max_proj_diff_vs_mypca,mse_2d
+hypothyroid,MyPCA (NumPy),0.0008,1.572,0.8012,0.0,0.0,0.097155
+hypothyroid,sklearn PCA (full),0.0054,4.511,0.8012,3.552713678800501e-15,0.0,0.097155
+hypothyroid,IncrementalPCA,0.0221,1.73,0.8018,0.0123640150173574,1.584705,0.097272
+hypothyroid,KernelPCA (rbf),0.1191,111.412,0.7913,,,
+hypothyroid,KernelPCA (poly),0.1509,111.411,0.7725,,,
+hypothyroid,KernelPCA (cosine),0.0737,111.491,0.7999,,,

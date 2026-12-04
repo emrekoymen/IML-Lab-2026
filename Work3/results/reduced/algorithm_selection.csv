@@ -1,0 +1,4 @@
+algorithm,quality_mean_ari,quality_mean_nmi,quality_mean_silhouette,efficiency_mean_runtime_sec,stability_mean_ari_std,interpretability_mean_abs_k_minus_classes,is_selected
+kmeans,0.191,0.3328,0.3126,0.0236,0.0679,3.3333,False
+ikmeans,0.2277,0.3819,0.2176,0.3008,0.0099,6.4,True
+clarans,0.1805,0.3143,0.2296,0.0438,0.0178,3.3333,False

@@ -1,0 +1,7 @@
+dataset,method,fit_time_sec,peak_traced_mib,trustworthiness_2d,max_eigenval_diff,max_proj_diff_vs_mypca,mse_2d
+glass,MyPCA (NumPy),0.0001,0.031,0.8559,0.0,0.0,0.493196
+glass,sklearn PCA (full),0.0013,0.055,0.8559,1.3322676295501878e-15,0.0,0.493196
+glass,IncrementalPCA,0.0014,0.045,0.8351,0.11813561167572861,1.847112,0.501196
+glass,KernelPCA (rbf),0.0082,0.903,0.7963,,,
+glass,KernelPCA (poly),0.0025,0.454,0.7269,,,
+glass,KernelPCA (cosine),0.0024,0.454,0.806,,,

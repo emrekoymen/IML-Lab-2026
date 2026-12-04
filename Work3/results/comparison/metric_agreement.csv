@@ -1,0 +1,4 @@
+dataset,scope,silhouette,davies_bouldin,calinski_harabasz,ari,nmi,purity,f1_macro
+glass,selected_best_configs,dbscan (0.580),dbscan (0.535),dbscan (80.232),dbscan (0.217),dbscan (0.315),ikmeans (0.495),ikmeans (0.327)
+soybean,selected_best_configs,dbscan (0.284),dbscan (1.222),dbscan (61.464),ikmeans (0.525),ikmeans (0.805),ikmeans (0.835),ikmeans (0.776)
+hypothyroid,selected_best_configs,dbscan (0.818),dbscan (0.195),fcm (559.473),dbscan (0.049),ikmeans (0.058),ikmeans (0.937),birch (0.270)

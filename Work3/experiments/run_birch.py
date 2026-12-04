@@ -1,212 +1,73 @@
 """
-BIRCH experiment sweep — Task 3.
+BIRCH (Task 3). The main sweep is threshold x n_clusters with branching_factor=50. We also try
+a few branching factors at a fixed threshold and cluster count. BIRCH is deterministic,
+so there are no seeds.
 
-Runs for each dataset (glass, hypothyroid, soybean):
-  1. Full threshold × branching_factor × n_clusters parameter sweep via runner
-  2. Post-sweep plots: threshold×n_clusters heatmaps, branching_factor sensitivity
-
-Outputs → results/birch/<dataset>/runs.csv
-           results/birch/<dataset>/summary.csv
-           results/birch/<dataset>/best_labels.npy
-           results/birch/<dataset>/plots/
-
-Notes
------
-- BIRCH is deterministic — no random seeds needed.
-- n_clusters=None uses raw CF-tree leaf subclusters (no second-stage clustering).
-- When threshold is too large, n_subclusters < n_clusters → ConvergenceWarning.
-  This is caught by BIRCHModel and logged in extra_info_["subcluster_warning"].
-- Soybean has ~100+ dimensions after OHE. BIRCH threshold values are Euclidean
-  radii in that space — calibrate independently (larger values needed).
+Usage: python experiments/run_birch.py [dataset ...]
 """
 
-import sys
 import json
+import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from algorithms.birch_model import BIRCHModel
-from core.preprocessing import load_preprocessed
-from core.runner import run_experiment_suite
 from core.plotting import plot_metric_curve, plot_param_heatmap
+from core.runner import add_json_columns, load_results, results_dir, run_sweeps
 
-DATASETS = ["glass", "hypothyroid", "soybean"]
-RESULTS_DIR = Path(__file__).resolve().parent.parent / "results" / "birch"
-
-
-def _plot_dir(dataset: str) -> Path:
-    d = RESULTS_DIR / dataset / "plots"
-    d.mkdir(parents=True, exist_ok=True)
-    return d
-
-# ---------------------------------------------------------------------------
-# Parameter grids
-# ---------------------------------------------------------------------------
-
-# threshold: Euclidean radius of CF-tree subclusters (scale-dependent after StandardScaler)
-# Ranges differ across datasets due to dimensionality:
-#   glass:        9 dims — lower thresholds meaningful
-#   hypothyroid:  ~50 dims — moderate range
-#   soybean:      ~100+ dims — large thresholds needed; also test None to skip second stage
-THRESHOLD_GRIDS = {
+# threshold is a radius in the scaled space, so it has to grow with the number of features
+THRESHOLDS = {
     "glass":       [0.1, 0.25, 0.5, 0.75, 1.0, 1.5, 2.0],
     "hypothyroid": [0.5, 1.0, 1.5, 2.0, 3.0, 4.0, 5.0],
     "soybean":     [1.0, 2.0, 3.0, 4.0, 5.0, 7.0, 10.0],
 }
-
+# None = keep the CF-tree subclusters, no global clustering step
+N_CLUSTERS = [None, 2, 3, 4, 5, 6, 8, 10, 15, 19, 20]
 BRANCHING_FACTORS = [10, 25, 50, 100]
-
-# n_clusters: None = raw CF-tree subclusters; dataset-agnostic range (no y_true knowledge)
-N_CLUSTERS_VALUES = [None, 2, 3, 4, 5, 6, 8, 10, 15, 19, 20]
-
-# Representative fixed (threshold, n_clusters) for the branching_factor sweep
-FIXED_BF_THRESHOLD = {"glass": 0.5, "hypothyroid": 1.5, "soybean": 2.0}
-FIXED_BF_N_CLUSTERS = 4
-
-SEEDS = None  # BIRCH is deterministic
+BF_SWEEP_THRESHOLDS = {"glass": 0.5, "hypothyroid": 1.5, "soybean": 2.0}
+BF_SWEEP_N_CLUSTERS = 4
 
 
-# ---------------------------------------------------------------------------
-# Parameter grid builders
-# ---------------------------------------------------------------------------
-
-def build_main_grid(dataset: str) -> list[dict]:
-    """
-    Primary grid: threshold × n_clusters with branching_factor=50 (default).
-    Used to study the most important interactions.
-    """
-    configs = []
-    for threshold in THRESHOLD_GRIDS[dataset]:
-        for n_clusters in N_CLUSTERS_VALUES:
-            configs.append({
-                "threshold": threshold,
-                "branching_factor": 50,
-                "n_clusters": n_clusters,
-            })
-    return configs
+def build_grid(dataset):
+    grid = [{"threshold": t, "branching_factor": 50, "n_clusters": k}
+            for t in THRESHOLDS[dataset] for k in N_CLUSTERS]
+    grid += [{"threshold": BF_SWEEP_THRESHOLDS[dataset], "branching_factor": bf, "n_clusters": BF_SWEEP_N_CLUSTERS}
+             for bf in BRANCHING_FACTORS if bf != 50]  # bf=50 is already in the main grid
+    return grid
 
 
-def build_branching_grid(dataset: str) -> list[dict]:
-    """
-    Secondary grid: branching_factor sweep at fixed threshold and n_clusters.
-    Skips bf=50 since build_main_grid already covers it.
-    """
-    fixed_threshold = FIXED_BF_THRESHOLD[dataset]
-    return [
-        {"threshold": fixed_threshold, "branching_factor": bf, "n_clusters": FIXED_BF_N_CLUSTERS}
-        for bf in BRANCHING_FACTORS
-        if bf != 50
-    ]
+def add_params(df):
+    add_json_columns(df, "params_json", ["threshold", "branching_factor"])
+    df["n_clusters_param"] = df["params_json"].map(lambda s: str(json.loads(s)["n_clusters"]))
+    return df
 
 
-def make_model(params: dict, seed) -> BIRCHModel:
-    return BIRCHModel(**params)
+def plot_sweep(dataset):
+    summary, runs = load_results("birch", dataset)
+    summary, runs = add_params(summary), add_params(runs)
+    plot_dir = results_dir("birch", dataset) / "plots"
 
-
-# ---------------------------------------------------------------------------
-# Post-sweep plots
-# ---------------------------------------------------------------------------
-
-def plot_sweep_results(dataset: str) -> None:
-    """Generate heatmaps and sensitivity plots from the saved summary CSV."""
-    import pandas as pd
-
-    summary_path = RESULTS_DIR / dataset / "summary.csv"
-    if not summary_path.exists():
-        return
-
-    plot_dir = _plot_dir(dataset)
-    df = pd.read_csv(summary_path)
-    df["params"] = df["params_json"].map(json.loads)
-    df["threshold"] = df["params"].map(lambda p: p["threshold"])
-    df["branching_factor"] = df["params"].map(lambda p: p["branching_factor"])
-    df["n_clusters_param"] = df["params"].map(lambda p: str(p["n_clusters"]))
-
-    # 1. threshold × n_clusters heatmaps for key metrics (branching_factor=50)
-    sub = df[df["branching_factor"] == 50].copy()
+    main = summary[summary["branching_factor"] == 50]
     for metric in ["silhouette_mean", "ari_mean"]:
-        save_path = plot_dir / f"thresh_nclusters_{metric}.png"
-        plot_param_heatmap(
-            df=sub,
-            row_col="n_clusters_param",
-            col_col="threshold",
-            value_col=metric,
-            title=f"BIRCH — {dataset}",
-            save_path=save_path,
-        )
+        plot_param_heatmap(main, "n_clusters_param", "threshold", metric, f"BIRCH - {dataset}",
+                           plot_dir / f"thresh_nclusters_{metric}.png")
 
-    # 2. branching_factor sensitivity (fixed threshold & generic n_clusters)
-    fixed_threshold = FIXED_BF_THRESHOLD[dataset]
-    bf_sub = df[
-        (df["threshold"] == fixed_threshold)
-        & (df["n_clusters_param"] == str(FIXED_BF_N_CLUSTERS))
-    ].copy()
-    if not bf_sub.empty:
-        bf_sub = bf_sub.sort_values("branching_factor")
-        save_path = plot_dir / "branching_factor_sensitivity.png"
-        plot_metric_curve(
-            df=bf_sub,
-            x_col="branching_factor",
-            y_cols=["silhouette_mean", "runtime_sec_mean"],
-            title=f"BIRCH branching_factor sensitivity — {dataset}",
-            save_path=save_path,
-            x_label="branching_factor",
-        )
+    bf = summary[(summary["threshold"] == BF_SWEEP_THRESHOLDS[dataset])
+                 & (summary["n_clusters_param"] == str(BF_SWEEP_N_CLUSTERS))]
+    if not bf.empty:
+        plot_metric_curve(bf.sort_values("branching_factor"), "branching_factor",
+                          ["silhouette_mean", "runtime_sec_mean"],
+                          f"BIRCH branching_factor sensitivity - {dataset}",
+                          plot_dir / "branching_factor_sensitivity.png")
 
-    # 3. n_subclusters diagnostic (shows CF-tree collapse)
-    runs_path = RESULTS_DIR / dataset / "runs.csv"
-    if runs_path.exists():
-        runs_df = pd.read_csv(runs_path)
-        if "extra_json" in runs_df.columns:
-            runs_df["n_subclusters"] = runs_df["extra_json"].map(
-                lambda s: json.loads(s).get("n_subclusters", None)
-            )
-            runs_df["params"] = runs_df["params_json"].map(json.loads)
-            runs_df["threshold"] = runs_df["params"].map(lambda p: p["threshold"])
-            runs_df["branching_factor"] = runs_df["params"].map(lambda p: p["branching_factor"])
-            runs_df["n_clusters_param"] = runs_df["params"].map(lambda p: str(p["n_clusters"]))
-            sub2 = runs_df[runs_df["branching_factor"] == 50].dropna(subset=["n_subclusters"])
-            if not sub2.empty:
-                save_path = plot_dir / "nsubclusters_heatmap.png"
-                plot_param_heatmap(
-                    df=sub2,
-                    row_col="n_clusters_param",
-                    col_col="threshold",
-                    value_col="n_subclusters",
-                    title=f"BIRCH n_subclusters (CF-tree) — {dataset}",
-                    save_path=save_path,
-                )
+    #number of CF-tree subclusters: shows where a large threshold collapses the tree
+    add_json_columns(runs, "extra_json", ["n_subclusters"])
+    runs = runs[runs["branching_factor"] == 50]
+    plot_param_heatmap(runs, "n_clusters_param", "threshold",
+                       "n_subclusters", f"BIRCH n_subclusters (CF-tree) - {dataset}",
+                       plot_dir / "nsubclusters_heatmap.png")
 
-    print(f"  [plots] Sweep plots saved for {dataset}")
-
-
-# ---------------------------------------------------------------------------
-# Main
-# ---------------------------------------------------------------------------
 
 if __name__ == "__main__":
-    for dataset in DATASETS:
-        print(f"\n{'='*60}")
-        print(f"BIRCH — {dataset}")
-        print(f"{'='*60}")
-
-        X, y_true, meta = load_preprocessed(dataset)
-        print(f"  Shape: {X.shape}  |  Classes: {meta['n_classes']}")
-
-        # Combine main grid + branching_factor sweep into one suite so summary.csv has all configs
-        full_grid = build_main_grid(dataset) + build_branching_grid(dataset)
-        print(f"\n[Stage 1] Running sweep: {len(full_grid)} configurations...")
-        run_experiment_suite(
-            algo_name="birch",
-            factory_fn=make_model,
-            dataset_name=dataset,
-            param_grid=full_grid,
-            seeds=SEEDS,
-        )
-
-        # Post-sweep plots
-        print("\n[Stage 2] Generating plots...")
-        plot_sweep_results(dataset)
-
-    print("\nDone. Results in results/")
+    run_sweeps("birch", BIRCHModel, build_grid, after=plot_sweep)
