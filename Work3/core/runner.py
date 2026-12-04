@@ -75,7 +75,7 @@ def run_experiment_suite(algo, model_cls, dataset, grid, seeds=None):
 
     stats = {f"{m}_{s}": (m, s) for m in METRICS + ["runtime_sec", "peak_memory_mb"] for s in ("mean", "std")}
     summary = (runs.groupby(["dataset", "algorithm", "config_id", "params_json"], as_index=False)
-                   .agg(**stats, n_runs=("seed", "count")))
+                   .agg(**stats, n_runs=("config_id", "count")))
 
     # best config = highest silhouette among configs with >= 2 clusters and <= 30% noise
     valid = summary[(summary["n_clusters_found_mean"] >= 2) & (summary["noise_pct_mean"] <= 30.0)

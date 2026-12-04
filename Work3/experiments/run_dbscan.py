@@ -15,7 +15,7 @@ import numpy as np
 from sklearn.neighbors import NearestNeighbors
 
 from algorithms.dbscan_model import DBSCANModel
-from core.plotting import plot_bar, plot_k_distance, plot_metric_curve, plot_param_heatmap
+from core.plotting import plot_bar, plot_dbscan_sensitivity, plot_k_distance, plot_param_heatmap
 from core.preprocessing import load_preprocessed
 from core.runner import add_json_columns, load_results, results_dir, run_sweeps
 
@@ -26,24 +26,34 @@ EPS_GRIDS = {
     "hypothyroid": [0.5, 1.0, 1.5, 2.0, 2.5, 3.0, 4.0, 5.0, 6.0],
     "soybean":     [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 10.0],
 }
+# Cosine distances use a smaller numerical range than Euclidean or Manhattan distances.
+EPS_GRIDS_COSINE = {
+    "glass":       [0.02, 0.05, 0.1, 0.15, 0.2, 0.3, 0.4, 0.5, 0.7],
+    "hypothyroid": [0.02, 0.05, 0.1, 0.15, 0.2, 0.3, 0.4, 0.5, 0.7],
+    "soybean":     [0.01, 0.02, 0.05, 0.1, 0.15, 0.2, 0.3, 0.4, 0.5],
+}
 MIN_SAMPLES = [3, 5, 10, 15, 20]
-K_DISTANCE_K = [5, 10]
+K_DISTANCE_K = 5
 BENCHMARK_EPS = {"glass": 1.0, "hypothyroid": 2.5, "soybean": 5.0}
 
 
 def build_grid(dataset):
-    #algorithm="auto" lets sklearn use brute force for cosine
-    return [{"eps": eps, "min_samples": ms, "metric": metric, "algorithm": "auto"}
-            for metric in METRICS for eps in EPS_GRIDS[dataset] for ms in MIN_SAMPLES]
+    # algorithm="auto" lets sklearn use brute force for cosine
+    grid = []
+    for metric in METRICS:
+        eps_values = EPS_GRIDS_COSINE[dataset] if metric == "cosine" else EPS_GRIDS[dataset]
+        grid.extend({"eps": eps, "min_samples": ms, "metric": metric, "algorithm": "auto"}
+                    for eps in eps_values for ms in MIN_SAMPLES)
+    return grid
 
 
 def plot_k_distances(dataset, X, plot_dir):
+    k = K_DISTANCE_K
     for metric in ["euclidean", "manhattan"]:
-        for k in K_DISTANCE_K:
-            distances = NearestNeighbors(n_neighbors=k, metric=metric, n_jobs=-1).fit(X).kneighbors(X)[0]
-            kth = distances[:, -1]
-            plot_k_distance(kth, k, dataset, metric, plot_dir / f"kdist_k{k}_{metric}.png")
-            print(f"  [k-dist] k={k} {metric}: median={np.median(kth):.3f}  90th={np.percentile(kth, 90):.3f}")
+        distances = NearestNeighbors(n_neighbors=k, metric=metric, n_jobs=-1).fit(X).kneighbors(X)[0]
+        kth = distances[:, -1]
+        plot_k_distance(kth, k, dataset, metric, plot_dir / f"kdist_k{k}_{metric}.png")
+        print(f"  [k-dist] k={k} {metric}: median={np.median(kth):.3f}  90th={np.percentile(kth, 90):.3f}")
 
 
 def benchmark_backends(dataset, X, plot_dir):
@@ -74,14 +84,13 @@ def plot_sweep(dataset, plot_dir):
     add_json_columns(summary, "params_json", ["eps", "min_samples", "metric"])
     for metric in METRICS:
         sub = summary[summary["metric"] == metric]
-        for ms in MIN_SAMPLES:
-            plot_metric_curve(sub[sub["min_samples"] == ms].sort_values("eps"), "eps",
-                              ["silhouette_mean", "ari_mean", "noise_pct_mean"],
-                              f"DBSCAN sensitivity - {dataset} {metric} min_samples={ms}",
-                              plot_dir / f"{metric}_ms{ms}_sensitivity.png", x_label="eps")
-        plot_param_heatmap(sub.assign(eps=sub["eps"].astype(str), ms=sub["min_samples"].astype(str)),
-                           "ms", "eps", "silhouette_mean", f"DBSCAN Silhouette - {dataset} {metric}",
-                           plot_dir / f"{metric}_sil_heatmap.png")
+        sensitivity = sub[sub["min_samples"] == 5].sort_values("eps")
+        if not sensitivity.empty:
+            plot_dbscan_sensitivity(sensitivity, "eps", f"DBSCAN sensitivity - {dataset} {metric} (min_samples=5)",
+                                    plot_dir / f"{metric}_ms5_sensitivity.png")
+        if sub["silhouette_mean"].notna().any():
+            plot_param_heatmap(sub.rename(columns={"min_samples": "ms"}), "ms", "eps", "silhouette_mean",
+                               f"DBSCAN Silhouette - {dataset} {metric}", plot_dir / f"{metric}_sil_heatmap.png")
 
 
 def after_sweep(dataset):

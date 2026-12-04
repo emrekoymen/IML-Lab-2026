@@ -59,7 +59,9 @@ def parse_args():
     dbscan = p.add_argument_group("dbscan")
     dbscan.add_argument("--eps", type=float, default=0.5)
     dbscan.add_argument("--min-samples", type=int, default=5)
-    dbscan.add_argument("--nn-algorithm", default="auto", choices=["auto", "ball_tree", "kd_tree", "brute"])
+    dbscan.add_argument("--nn-algorithm", "--algorithm-param", default="auto",
+                        choices=["auto", "ball_tree", "kd_tree", "brute"],
+                        help="DBSCAN nearest-neighbour backend")
 
     birch = p.add_argument_group("birch")
     birch.add_argument("--threshold", type=float, default=0.5)

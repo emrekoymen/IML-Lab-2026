@@ -1,6 +1,6 @@
 """
 BIRCH (Task 3). The main sweep is threshold x n_clusters with branching_factor=50. We also try
-a few branching factors at one threshold and the true number of classes. BIRCH is deterministic,
+a few branching factors at a fixed threshold and cluster count. BIRCH is deterministic,
 so there are no seeds.
 
 Usage: python experiments/run_birch.py [dataset ...]
@@ -23,21 +23,16 @@ THRESHOLDS = {
     "soybean":     [1.0, 2.0, 3.0, 4.0, 5.0, 7.0, 10.0],
 }
 # None = keep the CF-tree subclusters, no global clustering step
-N_CLUSTERS = {
-    "glass":       [None, 2, 3, 4, 5, 6, 8],
-    "hypothyroid": [None, 2, 3, 4, 6, 8],
-    "soybean":     [None, 4, 6, 8, 10, 15, 19],
-}
+N_CLUSTERS = [None, 2, 3, 4, 5, 6, 8, 10, 15, 19, 20]
 BRANCHING_FACTORS = [10, 25, 50, 100]
-#(threshold, true number of classes) used for the branching_factor sweep
-BF_SWEEP_AT = {"glass": (0.5, 6), "hypothyroid": (1.5, 4), "soybean": (4.0, 19)}
+BF_SWEEP_THRESHOLDS = {"glass": 0.5, "hypothyroid": 1.5, "soybean": 2.0}
+BF_SWEEP_N_CLUSTERS = 4
 
 
 def build_grid(dataset):
     grid = [{"threshold": t, "branching_factor": 50, "n_clusters": k}
-            for t in THRESHOLDS[dataset] for k in N_CLUSTERS[dataset]]
-    threshold, k = BF_SWEEP_AT[dataset]
-    grid += [{"threshold": threshold, "branching_factor": bf, "n_clusters": k}
+            for t in THRESHOLDS[dataset] for k in N_CLUSTERS]
+    grid += [{"threshold": BF_SWEEP_THRESHOLDS[dataset], "branching_factor": bf, "n_clusters": BF_SWEEP_N_CLUSTERS}
              for bf in BRANCHING_FACTORS if bf != 50]  # bf=50 is already in the main grid
     return grid
 
@@ -54,22 +49,22 @@ def plot_sweep(dataset):
     plot_dir = results_dir("birch", dataset) / "plots"
 
     main = summary[summary["branching_factor"] == 50]
-    main = main.assign(threshold=main["threshold"].astype(str))
-    for metric in ["silhouette_mean", "davies_bouldin_mean", "ari_mean", "n_clusters_found_mean"]:
+    for metric in ["silhouette_mean", "ari_mean"]:
         plot_param_heatmap(main, "n_clusters_param", "threshold", metric, f"BIRCH - {dataset}",
                            plot_dir / f"thresh_nclusters_{metric}.png")
 
-    threshold, k = BF_SWEEP_AT[dataset]
-    bf = summary[(summary["threshold"] == threshold) & (summary["n_clusters_param"] == str(k))]
-    plot_metric_curve(bf.sort_values("branching_factor"), "branching_factor",
-                      ["silhouette_mean", "runtime_sec_mean"],
-                      f"BIRCH branching_factor sensitivity - {dataset}",
-                      plot_dir / "branching_factor_sensitivity.png", x_label="branching_factor")
+    bf = summary[(summary["threshold"] == BF_SWEEP_THRESHOLDS[dataset])
+                 & (summary["n_clusters_param"] == str(BF_SWEEP_N_CLUSTERS))]
+    if not bf.empty:
+        plot_metric_curve(bf.sort_values("branching_factor"), "branching_factor",
+                          ["silhouette_mean", "runtime_sec_mean"],
+                          f"BIRCH branching_factor sensitivity - {dataset}",
+                          plot_dir / "branching_factor_sensitivity.png")
 
     #number of CF-tree subclusters: shows where a large threshold collapses the tree
     add_json_columns(runs, "extra_json", ["n_subclusters"])
     runs = runs[runs["branching_factor"] == 50]
-    plot_param_heatmap(runs.assign(threshold=runs["threshold"].astype(str)), "n_clusters_param", "threshold",
+    plot_param_heatmap(runs, "n_clusters_param", "threshold",
                        "n_subclusters", f"BIRCH n_subclusters (CF-tree) - {dataset}",
                        plot_dir / "nsubclusters_heatmap.png")
 

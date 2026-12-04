@@ -61,6 +61,28 @@ def plot_metric_curve(df, x_col, y_cols, title, save_path, x_label=None):
     save(fig, save_path)
 
 
+def plot_dbscan_sensitivity(df, x_col, title, save_path):
+    """Show clustering scores above the noise percentage and cluster count."""
+    fig, (scores, noise) = plt.subplots(2, 1, figsize=(7, 6), sharex=True)
+    scores.plot(df[x_col], df["silhouette_mean"], marker="o", label="silhouette_mean")
+    scores.plot(df[x_col], df["ari_mean"], marker="s", label="ari_mean")
+    scores.set_ylabel("Score")
+    scores.set_title(title)
+    scores.legend()
+
+    noise_line, = noise.plot(df[x_col], df["noise_pct_mean"], marker="o", color="tab:green", label="noise_pct (%)")
+    noise.set_ylabel("Noise (%)", color="tab:green")
+    noise.set_xlabel(x_col)
+
+    clusters = noise.twinx()
+    cluster_line, = clusters.plot(df[x_col], df["n_clusters_found_mean"], marker="^", linestyle="--",
+                                  color="tab:red", label="n_clusters")
+    clusters.set_ylabel("Clusters found", color="tab:red")
+    clusters.grid(False)
+    noise.legend(handles=[noise_line, cluster_line])
+    save(fig, save_path)
+
+
 def plot_param_heatmap(df, row_col, col_col, value_col, title, save_path):
     """Heatmap of value_col over two hyperparameters, averaged over everything else."""
     pivot = df.pivot_table(index=row_col, columns=col_col, values=value_col, aggfunc="mean")
